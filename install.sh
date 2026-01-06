@@ -454,7 +454,7 @@ do_apply() {
 
 show_menu() {
   PS3="Select action: "
-  options=("Download" "Extract" "Apply Mods" "Download+Extract" "All (Download+Extract+Apply)" "Show Flash Instructions" "Exit")
+  options=("Download" "Extract" "Apply Mods" "Show Flash Instructions" "Exit")
   select opt in "${options[@]}"; do
     case $opt in
       "Download")
@@ -467,14 +467,6 @@ show_menu() {
         ;;
       "Apply Mods")
         do_apply true || log "$LOG_ERROR" "Apply failed";
-        break
-        ;;
-      "Download+Extract")
-        do_download && do_extract || log "$LOG_ERROR" "A step failed";
-        break
-        ;;
-      "All (Download+Extract+Apply)")
-        do_download && do_extract && do_apply true || log "$LOG_ERROR" "A step failed";
         break
         ;;
       "Show Flash Instructions")
