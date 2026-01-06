@@ -1,0 +1,71 @@
+# -----------------------------------------------------------------------------
+# Example Configuration for the Jetson L4T Setup Script
+#
+# This file allows for customization of the board, download URLs, and
+# filenames used by the install.sh script.
+#
+# To use this file, rename it to 'config.yaml' or set the CONFIG_FILE
+# environment variable to point to its location.
+#
+# The script can function without this file by using hardcoded defaults
+# for the 'nano' and 'tx2' boards.
+# -----------------------------------------------------------------------------
+
+# --- General Settings ---
+
+# The target board to set up.
+# This value is used as a prefix to find board-specific settings below.
+# Overridden by the --board command-line argument.
+# Supported values: "nano", "tx2"
+board: "nano"
+
+# The default username and password for the user account that will be
+# created on the target device's root filesystem.
+username: "jetson"
+password: "jetson-password"
+
+# The base URL from which to download the L4T packages.
+# The script will append the SOC and filename (e.g., /t210/jetson-210...).
+# You can point this to a local file server if you host the files internally.
+# Example for R32.7.6: "https://developer.nvidia.com/embedded/l4t/r32_release_v7.6/sources"
+base_url: "https://developer.nvidia.com/embedded/l4t/r32_release_v7.6/sources"
+
+
+# --- Board-Specific Settings ---
+# The script uses the 'board' value above to find the correct section.
+# For example, if board is "nano", it will look for "nano_l4t_dir", etc.
+
+# --- Jetson Nano (t210) ---
+nano_soc: "t210"
+nano_l4t_dir: "Linux_for_Tegra_nano"
+nano_download_dir: "nano"
+nano_bsp_file: "jetson-210_linux_r32.7.6_aarch64.tbz2"
+nano_fs_file: "tegra_linux_sample-root-filesystem_r32.7.6_aarch64.tbz2"
+nano_sec_file: "secureboot_r32.7.6_aarch64.tbz2"
+# Example flash command to be displayed at the end of the script.
+# Use YAML's literal block scalar style (`|`) for multi-line strings.
+nano_flash_example: |
+  # For Jetson Nano eMMC SKU (P3448-0002):
+  # sudo ./flash.sh jetson-nano-devkit-emmc mmcblk0p1
+  #
+  # For SD card-based Nano devkit (P3450-0000), create an SD image via:
+  # sudo ./tools/jetson-disk-image-creator.sh
+
+# --- Jetson TX2 (t186) ---
+tx2_soc: "t186"
+tx2_l4t_dir: "Linux_for_Tegra_tx2"
+tx2_download_dir: "tx2"
+tx2_bsp_file: "jetson_linux_r32.7.6_aarch64.tbz2"
+tx2_fs_file: "tegra_linux_sample-root-filesystem_r32.7.6_aarch64.tbz2"
+tx2_sec_file: "secureboot_r32.7.6_aarch64.tbz2"
+tx2_flash_example: |
+  # For Jetson TX2 devkit:
+  # sudo ./flash.sh jetson-tx2 mmcblk0p1
+
+# --- Verification Flags ---
+# The script can write verification flags to this file to skip checks on
+# subsequent runs. You do not need to add these manually.
+#
+# nano_bsp_file_verified: true
+# nano_fs_file_verified: true
+# nano_sec_file_verified: true
