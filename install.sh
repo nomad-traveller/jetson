@@ -41,7 +41,7 @@ cleanup() {
   if [[ "$CLEANUP_DONE" = true ]]; then return; fi
   CLEANUP_DONE=true
   
-  # Clean up temporary files/directories
+  # Clean up temporary files/directoriesls
   if [[ ${#TEMP_FILES[@]} -gt 0 ]]; then
     for temp_item in "${TEMP_FILES[@]}"; do
       if [[ -e "$temp_item" ]]; then
