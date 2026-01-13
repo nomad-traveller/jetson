@@ -26,7 +26,69 @@
 # ----------------------------------------------------------------------------
 set -euo pipefail
 
-trap 'sudo systemctl start udisks2.service 2>/dev/null || true' EXIT
+# --- Cleanup and Exit Handling ---
+EXIT_STATUS=0
+CLEANUP_DONE=false
+TEMP_FILES=()
+
+# Register a temporary file or directory for cleanup on exit
+register_temp() {
+  local temp_path="$1"
+  TEMP_FILES+=("$temp_path")
+}
+
+cleanup() {
+  if [[ "$CLEANUP_DONE" = true ]]; then return; fi
+  CLEANUP_DONE=true
+  
+  # Clean up temporary files/directories
+  if [[ ${#TEMP_FILES[@]} -gt 0 ]]; then
+    for temp_item in "${TEMP_FILES[@]}"; do
+      if [[ -e "$temp_item" ]]; then
+        rm -rf "$temp_item" 2>/dev/null || true
+      fi
+    done
+  fi
+  
+  # Clean up any wget temp files in current directory
+  rm -f wget-log* 2>/dev/null || true
+  
+  # Restore udisks2 service
+  if command -v systemctl >/dev/null 2>&1; then
+    if systemctl is-active --quiet udisks2.service 2>/dev/null; then
+      : # Already running
+    else
+      echo -e "[$(date '+%Y-%m-%d %H:%M:%S')] [\033[0;32mINFO\033[0m] Restoring udisks2 service..." >&2
+      sudo systemctl start udisks2.service 2>/dev/null || true
+    fi
+  fi
+  
+  # Show exit message
+  if [[ $EXIT_STATUS -eq 0 ]]; then
+    echo -e "\n${COLOR_GREEN}✓ Script completed successfully.${COLOR_RESET}"
+  else
+    echo -e "\n${COLOR_RED}✗ Script exited with errors (code: $EXIT_STATUS).${COLOR_RESET}"
+    echo -e "${COLOR_YELLOW}  Please review the error messages above and try again.${COLOR_RESET}"
+  fi
+}
+
+trap cleanup EXIT
+
+graceful_exit() {
+  local code=${1:-0}
+  local msg="${2:-}"
+  EXIT_STATUS=$code
+  
+  if [[ -n "$msg" ]]; then
+    if [[ $code -eq 0 ]]; then
+      log "$LOG_INFO" "$msg"
+    else
+      log "$LOG_ERROR" "$msg"
+    fi
+  fi
+  
+  exit $code
+}
 
 
 # --- Logging Setup ---
@@ -81,8 +143,7 @@ function perform_env_checks() {
 
   # Verify sudo access early
   if ! sudo -v; then
-    log "$LOG_ERROR" "Sudo access is required. Please run with a user that has sudo privileges."
-    exit 1
+    graceful_exit 1 "Sudo access is required. Please run with a user that has sudo privileges."
   fi
 
   # Prevent automounts that may interfere with image/rootfs operations.
@@ -105,8 +166,7 @@ check_dependencies() {
   log "$LOG_STEP" "Checking for required command-line tools"
   for cmd in sudo wget tar file df bzip2; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
-      log "$LOG_ERROR" "Required command '$cmd' not found in PATH. Please install it."
-      exit 1
+      graceful_exit 1 "Required command '$cmd' not found in PATH. Please install it."
     fi
   done
 
@@ -143,18 +203,44 @@ DEFAULT_USER="nvidia"
 DEFAULT_PASS="nvidia"
 
 # Reads a value for a given key from the config file.
-# Uses yq for robust parsing if available, otherwise falls back to sed.
+# Uses yq for robust parsing if available, otherwise falls back to improved sed parser.
 read_yaml_key() {
   local key="$1"
   local result=""
 
   if [[ "$YQ_AVAILABLE" = true ]]; then
     # Note: This syntax is for the python-based 'yq' that is a wrapper for 'jq'.
-    result=$(yq -r ".$key" "$CONFIG_FILE")
+    result=$(yq -r ".$key" "$CONFIG_FILE" 2>/dev/null)
   else
-    # Fallback to legacy sed/grep parser
-    result=$(sed -n "s/^$key:[[:space:]]*//p" "$CONFIG_FILE" | head -n1 | sed -e 's/^[ \"]//' -e 's/[ \"]$//')
+    # Improved sed/awk fallback parser
+    # Handles: comments, quotes, trailing whitespace, inline comments
+    result=$(awk -F: -v key="^${key}:" '
+      $0 ~ key {
+        # Remove key and colon
+        sub(key, "")
+        # Trim leading whitespace
+        sub(/^[[:space:]]+/, "")
+        # Remove inline comments (but preserve # in quoted strings)
+        if (match($0, /^["\047]/) == 0) {
+          sub(/[[:space:]]*#.*$/, "")
+        }
+        # Remove trailing whitespace
+        sub(/[[:space:]]+$/, "")
+        # Remove surrounding quotes (both single and double)
+        if (match($0, /^".*"$/) || match($0, /^\047.*\047$/)) {
+          gsub(/^["\047]|["\047]$/, "")
+        }
+        print
+        exit
+      }
+    ' "$CONFIG_FILE" 2>/dev/null)
   fi
+  
+  # Return empty string for null, ~, or "null" values
+  if [[ "$result" == "null" || "$result" == "~" || "$result" == '""' || "$result" == "''" ]]; then
+    result=""
+  fi
+  
   echo "$result"
 }
 
@@ -187,25 +273,25 @@ load_config() {
     SOC=$(read_yaml_key "$SOC_VAR"); BSP_FILE=$(read_yaml_key "$BSP_FILE_VAR"); FS_FILE=$(read_yaml_key "$FS_FILE_VAR"); SEC_FILE=$(read_yaml_key "$SEC_FILE_VAR"); FLASH_EXAMPLE=$(read_yaml_key "$FLASH_EXAMPLE_VAR")
 
     if [[ -z "$SOC" || -z "$BSP_FILE" ]]; then
-      log "$LOG_ERROR" "Could not load board-specific variables from $CONFIG_FILE for board '$BOARD'."
-      exit 1
+      graceful_exit 1 "Could not load board-specific variables from $CONFIG_FILE for board '$BOARD'."
     fi
     log "$LOG_INFO" "Configuration loaded successfully."
   else
     log "$LOG_WARN" "$CONFIG_FILE not found. Using hardcoded fallback board values."
     case "$BOARD" in
       nano)
-        L4T_DIR_NAME="Linux_for_Tegra_nano"; BOARD_ARTIFACT_DIR="nano"; SOC="t210"
+        L4T_DIR_NAME="Linux_for_Tegra"; BOARD_ARTIFACT_DIR="nano"; SOC="t210"
         BSP_FILE="jetson-210_linux_r32.7.6_aarch64.tbz2"; FS_FILE="tegra_linux_sample-root-filesystem_r32.7.6_aarch64.tbz2"; SEC_FILE="secureboot_r32.7.6_aarch64.tbz2"
         FLASH_EXAMPLE="# For Jetson Nano eMMC SKU (P3448-0002):\n# sudo \$NVIDIA/flash.sh jetson-nano-devkit-emmc mmcblk0p1\n# For SD card-based Nano devkit (P3450-0000), typically create an SD image via:\n# \$NVIDIA/tools/jetson-disk-image-creator.sh"
         ;;
       tx2)
-        L4T_DIR_NAME="Linux_for_Tegra_tx2"; BOARD_ARTIFACT_DIR="tx2"; SOC="t186"
+        L4T_DIR_NAME="Linux_for_Tegra"; BOARD_ARTIFACT_DIR="tx2"; SOC="t186"
         BSP_FILE="jetson_linux_r32.7.6_aarch64.tbz2"; FS_FILE="tegra_linux_sample-root-filesystem_r32.7.6_aarch64.tbz2"; SEC_FILE="secureboot_r32.7.6_aarch64.tbz2"
         FLASH_EXAMPLE="# For Jetson TX2 devkit: \n# sudo \$NVIDIA/flash.sh jetson-tx2 mmcblk0p1"
         ;;
       *)
-        if [[ -z "$BOARD" ]]; then BOARD="$BOARD_DEFAULT"; fi; log "$LOG_ERROR" "Unsupported board '$BOARD'." ; exit 2
+        if [[ -z "$BOARD" ]]; then BOARD="$BOARD_DEFAULT"; fi
+        graceful_exit 2 "Unsupported board '$BOARD'. Supported boards: nano, tx2"
         ;;
     esac
   fi
@@ -223,12 +309,12 @@ parse_args() {
         if [[ -z "$BOARD" ]]; then
           log "$LOG_ERROR" "--board requires a value (nano|tx2)"
           usage
-          exit 2
+          graceful_exit 2
         fi
         ;;
       -h|--help)
         usage
-        exit 0
+        graceful_exit 0 "Help displayed."
         ;;
       --apply)
         APPLY=true
@@ -239,7 +325,7 @@ parse_args() {
       *)
         log "$LOG_ERROR" "Unknown argument: $1"
         usage
-        exit 2
+        graceful_exit 2
         ;;
     esac
     shift
@@ -390,11 +476,6 @@ do_extract() {
   if [[ ! -d "$L4T_DIR" ]]; then
     log "$LOG_INFO" "Extracting BSP: $bsp_archive_path"
     tar -xvf "$bsp_archive_path" -C "$BOARD_ARTIFACT_DIR/"
-    # The BSP tarball creates a "Linux_for_Tegra" dir, which we may want to rename
-    if [[ -d "$BOARD_ARTIFACT_DIR/Linux_for_Tegra" && "$L4T_DIR" != "$BOARD_ARTIFACT_DIR/Linux_for_Tegra" ]]; then
-      log "$LOG_INFO" "Moving '$BOARD_ARTIFACT_DIR/Linux_for_Tegra' to '$L4T_DIR'"
-      mv "$BOARD_ARTIFACT_DIR/Linux_for_Tegra" "$L4T_DIR"
-    fi
   else
     log "$LOG_INFO" "Found existing $L4T_DIR/ (skipping BSP extraction)"
   fi
@@ -513,14 +594,19 @@ main() {
   if [ "$MENU" = true ]; then
     show_menu
   else
-    do_download && do_extract || { log "$LOG_ERROR" "Download/Extract encountered issues; fix and re-run."; exit 1; }
+    if ! do_download; then
+      graceful_exit 1 "Download failed. Please check your network connection and config.yaml settings."
+    fi
+    
+    if ! do_extract; then
+      graceful_exit 1 "Extraction failed. Please verify archive integrity."
+    fi
+    
     do_apply
     show_flash_instructions
+    
+    log "$LOG_INFO" "All preparation steps completed successfully!"
   fi
-
-  # Optional cleanup/host restore note:
-  # If desired, re-enable udisks2 after all operations complete:
-  #   systemctl start udisks2.service
 }
 
 

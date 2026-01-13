@@ -22,7 +22,7 @@ board: "nano"
 # The default username and password for the user account that will be
 # created on the target device's root filesystem.
 username: "jetson"
-password: "jetson-password"
+password: "jetson"
 
 # The base URL from which to download the L4T packages.
 # The script will append the SOC and filename (e.g., /t210/jetson-210...).
@@ -37,7 +37,7 @@ base_url: "https://developer.nvidia.com/embedded/l4t/r32_release_v7.6"
 
 # --- Jetson Nano (t210) ---
 nano_soc: "t210"
-nano_l4t_dir: "Linux_for_Tegra_nano"
+nano_l4t_dir: "Linux_for_Tegra"
 nano_download_dir: "nano"
 nano_bsp_file: "jetson-210_linux_r32.7.6_aarch64.tbz2"
 nano_fs_file: "tegra_linux_sample-root-filesystem_r32.7.6_aarch64.tbz2"
@@ -53,7 +53,7 @@ nano_flash_example: |
 
 # --- Jetson TX2 (t186) ---
 tx2_soc: "t186"
-tx2_l4t_dir: "Linux_for_Tegra_tx2"
+tx2_l4t_dir: "Linux_for_Tegra"
 tx2_download_dir: "tx2"
 tx2_bsp_file: "jetson_linux_r32.7.6_aarch64.tbz2"
 tx2_fs_file: "tegra_linux_sample-root-filesystem_r32.7.6_aarch64.tbz2"
@@ -71,3 +71,4 @@ tx2_flash_example: |
 # nano_sec_file_verified: true
 nano_sec_file_verified: true
 nano_bsp_file_verified: true
+nano_fs_file_verified: true
