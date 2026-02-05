@@ -1,0 +1,12 @@
+# L4T Archives and Images
+*.tbz2
+*.img
+*.raw
+
+# Extracted L4T directories
+nano/
+tx2/
+
+# Logs and temporary files
+wget-log*
+*.tmp

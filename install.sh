@@ -189,6 +189,8 @@ check_dependencies() {
 # Control flags
 APPLY=false
 MENU=false
+DRY_RUN=false
+FLASH=false
 # Parse arguments and environment variables
 BOARD_DEFAULT="nano"
 BOARD="${BOARD:-$BOARD_DEFAULT}"
@@ -322,6 +324,12 @@ parse_args() {
       --menu)
         MENU=true
         ;;
+      --dry-run)
+        DRY_RUN=true
+        ;;
+      --flash)
+        FLASH=true
+        ;;
       *)
         log "$LOG_ERROR" "Unknown argument: $1"
         usage
@@ -333,7 +341,7 @@ parse_args() {
 }
 
 usage() {
-  echo -e "${COLOR_YELLOW}Usage: $0 [--board nano|tx2] [--apply] [--menu] [-h|--help]${COLOR_RESET}" >&2
+  echo -e "${COLOR_YELLOW}Usage: $0 [--board nano|tx2] [--apply] [--menu] [--flash] [--dry-run] [-h|--help]${COLOR_RESET}" >&2
 }
 
 verify_archive() {
@@ -509,23 +517,51 @@ do_apply() {
     fi
     cd "$NVIDIA"
 
-    log "$LOG_INFO" "Running: apply_binaries.sh"
-    sudo ./apply_binaries.sh
-
-    log "$LOG_INFO" "Patching l4t_flash_prerequisites.sh for modern Ubuntu..."
-    if [[ -f "tools/l4t_flash_prerequisites.sh" ]]; then
-      sed -i 's/\<python\>/python-is-python3/g' "tools/l4t_flash_prerequisites.sh"
+    if [ "$DRY_RUN" = true ]; then
+      log "$LOG_INFO" "[DRY RUN] Checking apply_binaries.sh..."
+      if [[ -f "apply_binaries.sh" ]]; then
+        log "$LOG_INFO" "[DRY RUN] Found apply_binaries.sh. Would execute: sudo ./apply_binaries.sh"
+      else
+        log "$LOG_ERROR" "[DRY RUN] apply_binaries.sh not found in $NVIDIA"
+      fi
+    else
+      log "$LOG_INFO" "Running: apply_binaries.sh"
+      sudo ./apply_binaries.sh
     fi
 
-    log "$LOG_INFO" "Installing host-side flashing prerequisites..."
-    sudo tools/l4t_flash_prerequisites.sh
+    if [ "$DRY_RUN" = true ]; then
+      log "$LOG_INFO" "[DRY RUN] Checking tools/l4t_flash_prerequisites.sh..."
+      if [[ -f "tools/l4t_flash_prerequisites.sh" ]]; then
+        log "$LOG_INFO" "[DRY RUN] Found tools/l4t_flash_prerequisites.sh. Would patch and execute."
+      else
+        log "$LOG_ERROR" "[DRY RUN] tools/l4t_flash_prerequisites.sh not found in $NVIDIA"
+      fi
+    else
+      log "$LOG_INFO" "Patching l4t_flash_prerequisites.sh for modern Ubuntu..."
+      if [[ -f "tools/l4t_flash_prerequisites.sh" ]]; then
+        sed -i 's/\<python\>/python-is-python3/g' "tools/l4t_flash_prerequisites.sh"
+      fi
+
+      log "$LOG_INFO" "Installing host-side flashing prerequisites..."
+      sudo tools/l4t_flash_prerequisites.sh
+    fi
 
     local ROOTFS_DIR="rootfs"
-    if grep -q "^${DEFAULT_USER}:" "$ROOTFS_DIR/etc/passwd" 2>/dev/null; then
-      log "$LOG_INFO" "User '${DEFAULT_USER}' already present in rootfs; skipping default user creation."
+    if [ "$DRY_RUN" = true ]; then
+      log "$LOG_INFO" "[DRY RUN] Checking tools/l4t_create_default_user.sh..."
+      if [[ -f "tools/l4t_create_default_user.sh" ]]; then
+        log "$LOG_INFO" "[DRY RUN] Found tools/l4t_create_default_user.sh."
+        log "$LOG_INFO" "[DRY RUN] Would check $ROOTFS_DIR/etc/passwd for user '$DEFAULT_USER' and create if missing."
+      else
+        log "$LOG_ERROR" "[DRY RUN] tools/l4t_create_default_user.sh not found in $NVIDIA"
+      fi
     else
-      log "$LOG_INFO" "Creating default user '${DEFAULT_USER}' in rootfs..."
-      sudo tools/l4t_create_default_user.sh -u "$DEFAULT_USER" -p "$DEFAULT_PASS" -n "${DEFAULT_USER}-host" --accept-license --autologin
+      if grep -q "^${DEFAULT_USER}:" "$ROOTFS_DIR/etc/passwd" 2>/dev/null; then
+        log "$LOG_INFO" "User '${DEFAULT_USER}' already present in rootfs; skipping default user creation."
+      else
+        log "$LOG_INFO" "Creating default user '${DEFAULT_USER}' in rootfs..."
+        sudo tools/l4t_create_default_user.sh -u "$DEFAULT_USER" -p "$DEFAULT_PASS" -n "${DEFAULT_USER}-host" --accept-license --autologin
+      fi
     fi
     cd - >/dev/null # Go back to original directory
   else
@@ -533,9 +569,47 @@ do_apply() {
   fi
 }
 
+do_flash() {
+  log "$LOG_STEP" "Flashing Jetson Device"
+  
+  # Check for TLP which causes USB issues
+  if command -v tlp-stat >/dev/null 2>&1; then
+    log "$LOG_WARN" "TLP detected. This often causes USB disconnects (Return value 8)."
+    log "$LOG_WARN" "Consider stopping it with: sudo systemctl stop tlp"
+  fi
+
+  local NVIDIA
+  NVIDIA="$(pwd)/$L4T_DIR"
+  if [[ ! -d "$NVIDIA" ]]; then
+    log "$LOG_ERROR" "$L4T_DIR directory not found. Please extract first."
+    return 1
+  fi
+  cd "$NVIDIA"
+
+  # Check if binaries were applied
+  if [[ ! -f "rootfs/boot/extlinux/extlinux.conf" ]]; then
+    log "$LOG_WARN" "rootfs/boot/extlinux/extlinux.conf not found. You may need to run --apply first."
+  fi
+
+  local cmd=""
+  if [[ "$BOARD" == "nano" ]]; then
+    cmd="sudo ./flash.sh jetson-nano-devkit mmcblk0p1"
+  elif [[ "$BOARD" == "tx2" ]]; then
+    cmd="sudo ./flash.sh jetson-tx2 mmcblk0p1"
+  fi
+
+  log "$LOG_INFO" "Executing flash command: $cmd"
+  if [ "$DRY_RUN" = true ]; then
+    log "$LOG_INFO" "[DRY RUN] Would execute: $cmd"
+  else
+    $cmd
+  fi
+  cd - >/dev/null
+}
+
 show_menu() {
   PS3="Select action: "
-  options=("Download" "Extract" "Apply Mods" "Show Flash Instructions" "Exit")
+  options=("Download" "Extract" "Apply Mods" "Show Flash Instructions" "Flash Device" "Exit")
   select opt in "${options[@]}"; do
     case $opt in
       "Download")
@@ -552,6 +626,10 @@ show_menu() {
         ;;
       "Show Flash Instructions")
         show_flash_instructions
+        break
+        ;;
+      "Flash Device")
+        do_flash
         break
         ;;
       "Exit")
@@ -604,6 +682,10 @@ main() {
     
     do_apply
     show_flash_instructions
+
+    if [ "$FLASH" = true ]; then
+      do_flash
+    fi
     
     log "$LOG_INFO" "All preparation steps completed successfully!"
   fi
